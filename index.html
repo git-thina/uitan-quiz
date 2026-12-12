@@ -1389,19 +1389,15 @@ function playRandomAnswerVoice() {
 
     const voice = new Audio(VOICE_SRCS[idx]);
     voice.preload = "auto";
-    voice.volume = 1.0;
+    // Use direct HTMLAudioElement playback with clamped volume so Web Audio graph/GC never cuts off late voices
+    voice.volume = Math.min(1.0, VOICE_GAIN_BOOST);
     currentVoiceAudio = voice;
 
-    try {
-      const ctx = ensureVoiceAudioCtx();
-      if (ctx) {
-        const source = ctx.createMediaElementSource(voice);
-        const gainNode = ctx.createGain();
-        gainNode.gain.value = VOICE_GAIN_BOOST;
-        source.connect(gainNode);
-        gainNode.connect(ctx.destination);
+    voice.addEventListener("ended", () => {
+      if (currentVoiceAudio === voice) {
+        currentVoiceAudio = null;
       }
-    } catch (_) {}
+    }, { once: true });
 
     const playPromise = voice.play();
     if (playPromise && typeof playPromise.catch === "function") {
