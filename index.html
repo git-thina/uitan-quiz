@@ -1202,7 +1202,6 @@ const QUIZ_DATA = [
   { kanji: "小鳥遊", uitan: "うぐいす", correct: "たかなし", w1: "ことりあそび", w2: "こどりゆう" },
   { kanji: "癌", uitan: "いわつぶ", correct: "がん", w1: "あん", w2: "やま" },
   { kanji: "新参者", uitan: "しんにんじゃ", correct: "しんざんもの", w1: "しんさんしゃ", w2: "あらさんもの" },
-  { kanji: "現場", uitan: "げんば", correct: "げんば", w1: "げんじょう", w2: "あらば" },
   { kanji: "飯盒炊飯", uitan: "はんかますいはん", correct: "はんごうすいはん", w1: "めしがますいはん", w2: "はんごうめし" },
   { kanji: "落雷", uitan: "おちかみなり", correct: "らくらい", w1: "おちらい", w2: "らっかみな" },
   { kanji: "今時", uitan: "こんじき", correct: "いまどき", w1: "こんじ", w2: "いまとき" },
@@ -1210,7 +1209,24 @@ const QUIZ_DATA = [
   { kanji: "線状降水帯", uitan: "せんぷくこうすいたい", correct: "せんじょうこうすいたい", w1: "せんじょうふりすいたい", w2: "せんぷくふりたい" },
   { kanji: "裸足", uitan: "らぞく", correct: "はだし", w1: "らそく", w2: "はだあし" },
   { kanji: "漂流", uitan: "ひょうだく", correct: "ひょうりゅう", w1: "ただよいながれ", w2: "ひょうる" },
-  { kanji: "アラブ首長国連邦", uitan: "あらぶくびながこくれんぽう", correct: "あらぶしゅちょうこくれんぽう", w1: "あらぶくびおさこくれんぽう", w2: "あらぶしゅちょうれんぽう" }
+  { kanji: "アラブ首長国連邦", uitan: "あらぶくびながこくれんぽう", correct: "あらぶしゅちょうこくれんぽう", w1: "あらぶくびおさこくれんぽう", w2: "あらぶしゅちょうれんぽう" },
+  { kanji: "添付", uitan: "そうふ", correct: "てんぷ", w1: "てんふ", w2: "そうぷ" },
+  { kanji: "黄泉", uitan: "きいずみ", correct: "よみ", w1: "こうせん", w2: "きせん" },
+  { kanji: "越谷", uitan: "こしたに", correct: "こしがや", w1: "えつや", w2: "こしや" },
+  { kanji: "刀削麺", uitan: "かたなけずりめん", correct: "とうしょうめん", w1: "とうさくめん", w2: "かたなさくめん" },
+  { kanji: "浮腫", uitan: "うきあみ", correct: "むくみ", w1: "ふしゅ", w2: "うきしゅ" },
+  { kanji: "混浴", uitan: "しんりょく", correct: "こんよく", w1: "まぜよく", w2: "こんりょく" },
+  { kanji: "湯船", uitan: "ゆせん", correct: "ゆぶね", w1: "とうせん", w2: "ゆふね" },
+  { kanji: "蚊帳", uitan: "はちちょう", correct: "かや", w1: "ぶんちょう", w2: "かちょう" },
+  { kanji: "山吹色", uitan: "やぶきしょく", correct: "やまぶきいろ", w1: "さんすいしょく", w2: "やまふきいろ" },
+  { kanji: "浮遊霊", uitan: "うわきれい", correct: "ふゆうれい", w1: "うきゆうれい", w2: "ふうきれい" },
+  { kanji: "瀬戸内海", uitan: "せとうちないかい", correct: "せとないかい", w1: "せとちないかい", w2: "せとうちうみ" },
+  { kanji: "見当たらなくて", uitan: "けんとうたらなくて", correct: "みあたらなくて", w1: "けんあたらなくて", w2: "みとうたらなくて" },
+  { kanji: "心太", uitan: "しんた", correct: "ところてん", w1: "こころふと", w2: "しんたい" },
+  { kanji: "左遷", uitan: "さんてん", correct: "させん", w1: "ひだりうつり", w2: "させんい" },
+  { kanji: "白装束", uitan: "しろそうたば", correct: "しろしょうぞく", w1: "はくそうぞく", w2: "しろそうぞく" },
+  { kanji: "恒常", uitan: "じんじょう", correct: "こうじょう", w1: "つねじょう", w2: "こうつね" },
+  { kanji: "謳い文句", uitan: "まかないもんく", correct: "うたいもんく", w1: "おういもんく", w2: "かたりもんく" }
 ];
 
 const TOTAL_QUESTIONS = 10;
@@ -1249,6 +1265,8 @@ function setTopStartBadgeVisible(visible) {
 
 // External MP3 audio management (./bgm.mp3 and ./vo1.mp3 .. ./vo8.mp3)
 const BGM_SRC = "./bgm.mp3";
+const BGM_TARGET_VOLUME = 0.25;
+const VOICE_GAIN_BOOST = 1.85;
 const VOICE_SRCS = [
   "./vo1.mp3",
   "./vo2.mp3",
@@ -1263,14 +1281,29 @@ const VOICE_SRCS = [
 let bgmAudio = null;
 let bgmFadeTimer = null;
 let currentVoiceAudio = null;
+let lastVoiceIndex = -1;
 let isBgmActiveSession = false;
+let voiceAudioCtx = null;
+
+function ensureVoiceAudioCtx() {
+  if (!voiceAudioCtx) {
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (AudioContextClass) {
+      voiceAudioCtx = new AudioContextClass();
+    }
+  }
+  if (voiceAudioCtx && voiceAudioCtx.state === "suspended") {
+    voiceAudioCtx.resume().catch(() => {});
+  }
+  return voiceAudioCtx;
+}
 
 function initBgmAudio() {
   if (!bgmAudio) {
     bgmAudio = new Audio(BGM_SRC);
     bgmAudio.loop = true;
     bgmAudio.preload = "auto";
-    bgmAudio.volume = 1.0;
+    bgmAudio.volume = BGM_TARGET_VOLUME;
   }
   return bgmAudio;
 }
@@ -1288,7 +1321,7 @@ function startBattleBgm() {
   if (!soundEnabled) return;
   try {
     const audio = initBgmAudio();
-    audio.volume = 1.0;
+    audio.volume = BGM_TARGET_VOLUME;
     audio.currentTime = 0;
     const playPromise = audio.play();
     if (playPromise && typeof playPromise.catch === "function") {
@@ -1306,7 +1339,7 @@ function stopBattleBgm(fadeDurationMs = 1000) {
     if (!soundEnabled || fadeDurationMs <= 0 || bgmAudio.paused || bgmAudio.volume <= 0.01) {
       bgmAudio.pause();
       bgmAudio.currentTime = 0;
-      bgmAudio.volume = 1.0;
+      bgmAudio.volume = BGM_TARGET_VOLUME;
       return;
     }
 
@@ -1327,7 +1360,7 @@ function stopBattleBgm(fadeDurationMs = 1000) {
         clearBgmFade();
         bgmAudio.pause();
         bgmAudio.currentTime = 0;
-        bgmAudio.volume = 1.0;
+        bgmAudio.volume = BGM_TARGET_VOLUME;
       }
     }, intervalMs);
   } catch (_) {}
@@ -1347,11 +1380,28 @@ function playRandomAnswerVoice() {
   stopCurrentVoice();
   if (!soundEnabled) return;
   try {
-    const idx = Math.floor(Math.random() * VOICE_SRCS.length);
+    let idx = Math.floor(Math.random() * VOICE_SRCS.length);
+    if (VOICE_SRCS.length > 1 && idx === lastVoiceIndex) {
+      idx = (idx + 1 + Math.floor(Math.random() * (VOICE_SRCS.length - 1))) % VOICE_SRCS.length;
+    }
+    lastVoiceIndex = idx;
+
     const voice = new Audio(VOICE_SRCS[idx]);
     voice.preload = "auto";
     voice.volume = 1.0;
     currentVoiceAudio = voice;
+
+    try {
+      const ctx = ensureVoiceAudioCtx();
+      if (ctx) {
+        const source = ctx.createMediaElementSource(voice);
+        const gainNode = ctx.createGain();
+        gainNode.gain.value = VOICE_GAIN_BOOST;
+        source.connect(gainNode);
+        gainNode.connect(ctx.destination);
+      }
+    } catch (_) {}
+
     const playPromise = voice.play();
     if (playPromise && typeof playPromise.catch === "function") {
       playPromise.catch(() => {});
@@ -1371,7 +1421,7 @@ function syncAudioWithSoundToggle() {
     clearBgmFade();
     try {
       const audio = initBgmAudio();
-      audio.volume = 1.0;
+      audio.volume = BGM_TARGET_VOLUME;
       const playPromise = audio.play();
       if (playPromise && typeof playPromise.catch === "function") {
         playPromise.catch(() => {});
