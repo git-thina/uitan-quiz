@@ -1166,7 +1166,7 @@
       <div class="share-heading">結果をシェア</div>
       <a class="x-share-btn" id="xShareBtn" href="#" target="_blank" rel="noopener noreferrer">
         <span class="x-mark">𝕏</span>
-        <span>Xでシェア</span>
+        <span>結果をXにシェア</span>
       </a>
     </div>
 
@@ -1247,27 +1247,125 @@ function setTopStartBadgeVisible(visible) {
   topStartBadge.classList.toggle("is-hidden", !visible);
 }
 
-function playClickSound() {
+// External MP3 audio management (./bgm.mp3 and ./vo1.mp3 .. ./vo8.mp3)
+const BGM_SRC = "./bgm.mp3";
+const VOICE_SRCS = [
+  "./vo1.mp3",
+  "./vo2.mp3",
+  "./vo3.mp3",
+  "./vo4.mp3",
+  "./vo5.mp3",
+  "./vo6.mp3",
+  "./vo7.mp3",
+  "./vo8.mp3"
+];
+
+let bgmAudio = null;
+let bgmFadeTimer = null;
+let currentVoiceAudio = null;
+let isBgmActiveSession = false;
+
+function initBgmAudio() {
+  if (!bgmAudio) {
+    bgmAudio = new Audio(BGM_SRC);
+    bgmAudio.loop = true;
+    bgmAudio.preload = "auto";
+    bgmAudio.volume = 1.0;
+  }
+  return bgmAudio;
+}
+
+function clearBgmFade() {
+  if (bgmFadeTimer) {
+    clearInterval(bgmFadeTimer);
+    bgmFadeTimer = null;
+  }
+}
+
+function startBattleBgm() {
+  isBgmActiveSession = true;
+  clearBgmFade();
   if (!soundEnabled) return;
   try {
-    if (!audioCtx) {
-      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const audio = initBgmAudio();
+    audio.volume = 1.0;
+    audio.currentTime = 0;
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.catch === "function") {
+      playPromise.catch(() => {});
     }
-    if (audioCtx.state === "suspended") {
-      audioCtx.resume();
-    }
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(520, audioCtx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(760, audioCtx.currentTime + 0.07);
-    gain.gain.setValueAtTime(0.12, audioCtx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.08);
-    osc.connect(gain);
-    gain.connect(audioCtx.destination);
-    osc.start();
-    osc.stop(audioCtx.currentTime + 0.08);
   } catch (_) {}
+}
+
+function stopBattleBgm(fadeDurationMs = 1000) {
+  isBgmActiveSession = false;
+  clearBgmFade();
+  if (!bgmAudio) return;
+
+  try {
+    if (!soundEnabled || fadeDurationMs <= 0 || bgmAudio.paused || bgmAudio.volume <= 0.01) {
+      bgmAudio.pause();
+      bgmAudio.currentTime = 0;
+      bgmAudio.volume = 1.0;
+      return;
+    }
+
+    const startVol = bgmAudio.volume;
+    const steps = 20;
+    const intervalMs = Math.max(20, Math.floor(fadeDurationMs / steps));
+    let currentStep = 0;
+
+    bgmFadeTimer = setInterval(() => {
+      currentStep++;
+      if (!bgmAudio) {
+        clearBgmFade();
+        return;
+      }
+      const nextVol = Math.max(0, startVol * (1 - currentStep / steps));
+      bgmAudio.volume = nextVol;
+      if (currentStep >= steps || nextVol <= 0.005) {
+        clearBgmFade();
+        bgmAudio.pause();
+        bgmAudio.currentTime = 0;
+        bgmAudio.volume = 1.0;
+      }
+    }, intervalMs);
+  } catch (_) {}
+}
+
+function stopCurrentVoice() {
+  if (currentVoiceAudio) {
+    try {
+      currentVoiceAudio.pause();
+      currentVoiceAudio.currentTime = 0;
+    } catch (_) {}
+    currentVoiceAudio = null;
+  }
+}
+
+function playRandomAnswerVoice() {
+  stopCurrentVoice();
+  if (!soundEnabled) return;
+  try {
+    const idx = Math.floor(Math.random() * VOICE_SRCS.length);
+    const voice = new Audio(VOICE_SRCS[idx]);
+    voice.preload = "auto";
+    voice.volume = 1.0;
+    currentVoiceAudio = voice;
+    const playPromise = voice.play();
+    if (playPromise && typeof playPromise.catch === "function") {
+      playPromise.catch(() => {});
+    }
+  } catch (_) {}
+}
+
+function syncAudioWithSoundToggle() {
+  if (!soundEnabled) {
+    stopCurrentVoice();
+    stopBattleBgm(0);
+  } else if (quizScreen.style.display === "block" && isBgmActiveSession) {
+    startBattleBgm();
+  }
 }
 
 function shuffleArray(arr) {
@@ -1427,6 +1525,7 @@ function stopResultLoopEffect() {
 
 function startResultLoopEffect(score) {
   stopResultLoopEffect();
+  stopCurrentVoice();
   if (!resultAmbientLayer) return;
 
   let tierClass = "tier-0";
@@ -1467,6 +1566,7 @@ function startResultLoopEffect(score) {
   resultLoopInterval = setInterval(() => {
     if (resultScreen.style.display !== "block") {
       stopResultLoopEffect();
+  stopCurrentVoice();
       return;
     }
     const rx = window.innerWidth * (0.18 + Math.random() * 0.64);
@@ -1476,8 +1576,8 @@ function startResultLoopEffect(score) {
 }
 
 function startGame() {
-  playClickSound();
   stopResultLoopEffect();
+  stopCurrentVoice();
   triggerFlashEffect(mainContainer);
   if (speedLinesLayer) {
     speedLinesLayer.classList.remove("is-active", "is-start-long");
@@ -1511,6 +1611,7 @@ function startGame() {
   startScreen.style.display = "none";
   resultScreen.style.display = "none";
   quizScreen.style.display = "block";
+  startBattleBgm();
   renderQuestion();
 }
 
@@ -1589,7 +1690,6 @@ function handleSelect(btn, opt) {
 
   const q = sessionQuestions[currentIndex];
   const isCorrect = opt.isUitan;
-  playClickSound();
 
   userAnswers.push({
     number: currentIndex + 1,
@@ -1675,6 +1775,7 @@ function updateXShareLink(score, badge) {
 
 
 function showResult() {
+  stopBattleBgm();
   setTopStartBadgeVisible(false);
   quizScreen.style.display = "none";
   resultScreen.style.display = "block";
@@ -1696,7 +1797,6 @@ function showResult() {
   scoreBox.classList.add("is-result-flash");
   triggerFlashEffect(scoreBox);
   triggerSpeedLines();
-  playResultFanfare(score);
   spawnBurstSparks(window.innerWidth / 2, window.innerHeight * 0.28, score >= 40);
   startResultLoopEffect(score);
 
@@ -1727,7 +1827,7 @@ soundToggle.addEventListener("click", () => {
   soundEnabled = !soundEnabled;
   soundToggle.setAttribute("aria-pressed", String(!soundEnabled));
   soundToggle.textContent = soundEnabled ? "🔊 効果音：ON" : "🔇 効果音：OFF";
-  if (soundEnabled) playClickSound();
+  syncAudioWithSoundToggle();
 });
 
 startBtn.addEventListener("click", startGame);
