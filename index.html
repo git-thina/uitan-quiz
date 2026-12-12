@@ -1281,12 +1281,14 @@ const VOICE_SRCS = [
 
 let bgmAudio = null;
 let bgmFadeTimer = null;
-let currentVoiceAudio = null;
-let voiceStopTimer = null;
-let voicePool = [];
 let lastVoiceIndex = -1;
 let isBgmActiveSession = false;
+
+// Web Audio API buffer cache for zero-cutoff voice playback across screen transitions
 let voiceAudioCtx = null;
+let voiceBuffers = new Array(VOICE_SRCS.length).fill(null);
+let voiceBufferPromises = new Array(VOICE_SRCS.length).fill(null);
+let activeVoiceSources = [];
 
 function ensureVoiceAudioCtx() {
   if (!voiceAudioCtx) {
@@ -1299,6 +1301,41 @@ function ensureVoiceAudioCtx() {
     voiceAudioCtx.resume().catch(() => {});
   }
   return voiceAudioCtx;
+}
+
+function loadVoiceBuffer(idx) {
+  if (voiceBuffers[idx]) {
+    return Promise.resolve(voiceBuffers[idx]);
+  }
+  if (voiceBufferPromises[idx]) {
+    return voiceBufferPromises[idx];
+  }
+  const ctx = ensureVoiceAudioCtx();
+  if (!ctx) return Promise.resolve(null);
+
+  voiceBufferPromises[idx] = fetch(VOICE_SRCS[idx])
+    .then(res => {
+      if (!res.ok) throw new Error("Voice fetch failed");
+      return res.arrayBuffer();
+    })
+    .then(buf => ctx.decodeAudioData(buf))
+    .then(decoded => {
+      voiceBuffers[idx] = decoded;
+      return decoded;
+    })
+    .catch(() => {
+      voiceBufferPromises[idx] = null;
+      return null;
+    });
+
+  return voiceBufferPromises[idx];
+}
+
+function initVoicePool() {
+  ensureVoiceAudioCtx();
+  for (let i = 0; i < VOICE_SRCS.length; i++) {
+    loadVoiceBuffer(i);
+  }
 }
 
 function initBgmAudio() {
@@ -1369,84 +1406,84 @@ function stopBattleBgm(fadeDurationMs = 1000) {
   } catch (_) {}
 }
 
-function initVoicePool() {
-  if (voicePool.length > 0) return voicePool;
-  voicePool = VOICE_SRCS.map(src => {
-    const a = new Audio(src);
-    a.preload = "auto";
-    a.volume = Math.min(1.0, VOICE_GAIN_BOOST);
+function stopCurrentVoice(forceImmediate = true) {
+  if (!forceImmediate) return;
+  while (activeVoiceSources.length > 0) {
+    const item = activeVoiceSources.pop();
     try {
-      a.load();
+      item.source.stop(0);
     } catch (_) {}
-    return a;
-  });
-  return voicePool;
+    try {
+      item.source.disconnect();
+      item.gain.disconnect();
+    } catch (_) {}
+  }
 }
 
-function stopCurrentVoice(forceImmediate = true) {
-  if (voiceStopTimer) {
-    clearTimeout(voiceStopTimer);
-    voiceStopTimer = null;
+function playDecodedBuffer(ctx, audioBuffer) {
+  if (!soundEnabled || !ctx || !audioBuffer) return;
+  if (ctx.state === "suspended") {
+    ctx.resume().catch(() => {});
   }
-  if (!currentVoiceAudio) return;
+  const source = ctx.createBufferSource();
+  source.buffer = audioBuffer;
 
-  const target = currentVoiceAudio;
-  if (!forceImmediate && !target.ended && !target.paused) {
-    // Allow brief tail overlap when next answer is clicked rapidly
-    voiceStopTimer = setTimeout(() => {
-      try {
-        if (target !== currentVoiceAudio) {
-          target.pause();
-          target.currentTime = 0;
-        }
-      } catch (_) {}
-      voiceStopTimer = null;
-    }, 320);
-    return;
-  }
+  const gainNode = ctx.createGain();
+  gainNode.gain.setValueAtTime(VOICE_GAIN_BOOST, ctx.currentTime);
 
-  try {
-    target.pause();
-    target.currentTime = 0;
-  } catch (_) {}
-  currentVoiceAudio = null;
+  source.connect(gainNode);
+  gainNode.connect(ctx.destination);
+
+  const entry = { source, gain: gainNode };
+  activeVoiceSources.push(entry);
+
+  source.onended = () => {
+    const i = activeVoiceSources.indexOf(entry);
+    if (i !== -1) activeVoiceSources.splice(i, 1);
+    try {
+      source.disconnect();
+      gainNode.disconnect();
+    } catch (_) {}
+  };
+
+  source.start(0);
 }
 
 function playRandomAnswerVoice() {
-  stopCurrentVoice(false);
   if (!soundEnabled) return;
   try {
-    const pool = initVoicePool();
-    let idx = Math.floor(Math.random() * pool.length);
-    if (pool.length > 1 && idx === lastVoiceIndex) {
-      idx = (idx + 1 + Math.floor(Math.random() * (pool.length - 1))) % pool.length;
+    const ctx = ensureVoiceAudioCtx();
+    let idx = Math.floor(Math.random() * VOICE_SRCS.length);
+    if (VOICE_SRCS.length > 1 && idx === lastVoiceIndex) {
+      idx = (idx + 1 + Math.floor(Math.random() * (VOICE_SRCS.length - 1))) % VOICE_SRCS.length;
     }
     lastVoiceIndex = idx;
 
-    const voice = pool[idx];
-    try {
-      voice.pause();
-      voice.currentTime = 0;
-    } catch (_) {}
-    voice.volume = Math.min(1.0, VOICE_GAIN_BOOST);
-    currentVoiceAudio = voice;
-
-    voice.onended = () => {
-      if (currentVoiceAudio === voice) {
-        currentVoiceAudio = null;
+    if (ctx) {
+      if (voiceBuffers[idx]) {
+        playDecodedBuffer(ctx, voiceBuffers[idx]);
+      } else {
+        loadVoiceBuffer(idx).then(decoded => {
+          if (decoded) {
+            playDecodedBuffer(ctx, decoded);
+          } else {
+            const fallback = new Audio(VOICE_SRCS[idx]);
+            fallback.volume = Math.min(1.0, VOICE_GAIN_BOOST);
+            fallback.play().catch(() => {});
+          }
+        });
       }
-    };
-
-    const playPromise = voice.play();
-    if (playPromise && typeof playPromise.catch === "function") {
-      playPromise.catch(() => {});
+    } else {
+      const fallback = new Audio(VOICE_SRCS[idx]);
+      fallback.volume = Math.min(1.0, VOICE_GAIN_BOOST);
+      fallback.play().catch(() => {});
     }
   } catch (_) {}
 }
 
 function syncAudioWithSoundToggle() {
   if (!soundEnabled) {
-    stopCurrentVoice();
+    stopCurrentVoice(true);
     clearBgmFade();
     if (bgmAudio && !bgmAudio.paused) {
       bgmAudio.pause();
@@ -1927,6 +1964,7 @@ soundToggle.addEventListener("click", () => {
   syncAudioWithSoundToggle();
 });
 
+startBtn.addEventListener("pointerdown", initVoicePool, { once: true });
 startBtn.addEventListener("click", startGame);
 retryBtn.addEventListener("click", startGame);
 
